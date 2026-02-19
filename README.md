@@ -1,0 +1,178 @@
+# kafka-perf
+
+A lightweight Apache Kafka performance testing tool that runs configurable numbers of producers and consumers in parallel, generates random JSON messages from a JSON Schema, and reports throughput metrics (messages/s, MB/s).
+
+## Prerequisites
+
+| Requirement | Version |
+|---|---|
+| Java | 17+ |
+| Maven | 3.8+ |
+| Apache Kafka | 3.x (broker must be running separately) |
+
+## Build
+
+```bash
+mvn package -q
+```
+
+Produces a self-contained fat JAR at `target/kafka-perf.jar`.
+
+## Quick start
+
+```bash
+# edit config.json and schema.json to match your environment, then:
+java -jar target/kafka-perf.jar config.json
+```
+
+## Configuration
+
+All settings live in a JSON file (default: `config.json` in the working directory).
+
+```json
+{
+  "bootstrapServers": "localhost:9092",
+  "topic":            "perf-test",
+  "mode":             "both",
+  "numProducers":     2,
+  "numConsumers":     2,
+  "durationSeconds":  60,
+  "reportIntervalSeconds": 5,
+  "schemaFile":       "schema.json",
+  "producerConfig": {
+    "acks":             "1",
+    "linger.ms":        "5",
+    "batch.size":       "65536",
+    "compression.type": "none"
+  },
+  "consumerConfig": {
+    "group.id":         "kafka-perf-group",
+    "auto.offset.reset":"latest"
+  }
+}
+```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `bootstrapServers` | string | `localhost:9092` | Kafka broker list |
+| `topic` | string | `perf-test` | Topic to produce to / consume from |
+| `mode` | string | `both` | `producer`, `consumer`, or `both` |
+| `numProducers` | int | `1` | Number of parallel producer threads |
+| `numConsumers` | int | `1` | Number of parallel consumer threads |
+| `durationSeconds` | int | `60` | How long to run the test |
+| `reportIntervalSeconds` | int | `5` | How often to print interval metrics |
+| `schemaFile` | string | `schema.json` | Path to the JSON Schema file (required in `producer`/`both` mode) |
+| `producerConfig` | map | — | Any extra [Kafka producer properties](https://kafka.apache.org/documentation/#producerconfigs) |
+| `consumerConfig` | map | — | Any extra [Kafka consumer properties](https://kafka.apache.org/documentation/#consumerconfigs) |
+
+**Parallelism:** each producer and each consumer runs in its own dedicated thread. Set `numProducers` / `numConsumers` to the desired thread count for each role.
+
+**Consumer group:** all consumer instances share the same `group.id`, so Kafka distributes partitions among them. For full parallelism ensure the topic has at least as many partitions as `numConsumers`.
+
+## JSON Schema
+
+Producers generate random messages by reading a JSON Schema file. A rich example is provided in `schema.json`.
+
+Supported JSON Schema keywords:
+
+| Keyword | Applies to |
+|---|---|
+| `type` | `string`, `integer`, `number`, `boolean`, `array`, `object`, `null` |
+| `enum` | any type – one value is picked at random |
+| `minLength` / `maxLength` | `string` |
+| `minimum` / `maximum` | `integer`, `number` |
+| `minItems` / `maxItems` | `array` |
+| `items` | `array` – schema for each element |
+| `properties` | `object` – all properties are always emitted |
+
+Nesting is supported to arbitrary depth.
+
+### Example schema
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id":        { "type": "string",  "minLength": 10, "maxLength": 20 },
+    "action":    { "type": "string",  "enum": ["click", "view", "purchase"] },
+    "amount":    { "type": "number",  "minimum": 0.01, "maximum": 9999.99 },
+    "quantity":  { "type": "integer", "minimum": 1,    "maximum": 100 },
+    "active":    { "type": "boolean" },
+    "tags": {
+      "type": "array",
+      "items":    { "type": "string", "minLength": 3, "maxLength": 10 },
+      "minItems": 1,
+      "maxItems": 5
+    }
+  }
+}
+```
+
+## Running different modes
+
+```bash
+# Produce and consume simultaneously (default)
+java -jar target/kafka-perf.jar config.json
+
+# Produce only
+java -jar target/kafka-perf.jar producer-only.json   # mode: "producer"
+
+# Consume only (schema file is not required)
+java -jar target/kafka-perf.jar consumer-only.json   # mode: "consumer"
+
+# Print help
+java -jar target/kafka-perf.jar --help
+```
+
+## Example output
+
+```
+=== Kafka Performance Test ===
+  Bootstrap servers  : localhost:9092
+  Topic              : perf-test
+  Mode               : BOTH
+  Producers          : 2
+  Consumers          : 2
+  Duration           : 60s
+  Report interval    : 5s
+  Schema file        : schema.json
+
+[10:15:00] Starting 2 producer(s) on topic 'perf-test'
+[10:15:00] Starting 2 consumer(s) on topic 'perf-test'
+[10:15:00] Running for 60s, reporting every 5s
+
+[10:15:05]
+  [PRODUCER]    94823.4 msg/s  |     9.043 MB/s
+  [CONSUMER]    94701.2 msg/s  |     9.031 MB/s
+[10:15:10]
+  [PRODUCER]    96104.7 msg/s  |     9.165 MB/s
+  [CONSUMER]    96089.3 msg/s  |     9.163 MB/s
+...
+
+=== Final Results ===
+  [PRODUCER]  total 5,714,203 msgs  |  avg 95,236.7 msg/s  |  9.081 MB/s
+  [CONSUMER]  total 5,713,988 msgs  |  avg 95,233.1 msg/s  |  9.081 MB/s
+```
+
+## Project structure
+
+```
+kafka-perf/
+├── pom.xml
+├── config.json          # example configuration
+├── schema.json          # example JSON Schema
+└── src/main/java/io/arenadata/kafka/
+    ├── Main.java
+    ├── config/
+    │   └── AppConfig.java          # configuration POJO
+    ├── generator/
+    │   └── JsonSchemaGenerator.java # random JSON from schema
+    ├── metrics/
+    │   └── MetricsCollector.java   # thread-safe throughput counters
+    ├── producer/
+    │   └── PerfProducer.java       # producer worker (Runnable)
+    ├── consumer/
+    │   └── PerfConsumer.java       # consumer worker (Runnable)
+    └── runner/
+        └── TestRunner.java         # orchestrator
+```

@@ -1,0 +1,189 @@
+package io.arenadata.kafka.perf.runner;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import io.arenadata.kafka.perf.config.AppConfig;
+import io.arenadata.kafka.perf.consumer.PerfConsumer;
+import io.arenadata.kafka.perf.metrics.MetricsCollector;
+import io.arenadata.kafka.perf.producer.PerfProducer;
+
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.KafkaProducer;
+
+import java.io.File;
+import java.io.InputStream;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public class TestRunner {
+
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm:ss");
+
+    private final AppConfig    config;
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    public TestRunner(AppConfig config) {
+        this.config = config;
+    }
+
+    public void run() throws Exception {
+        printHeader();
+
+        boolean runProducers = config.mode.equals("producer") || config.mode.equals("both");
+        boolean runConsumers = config.mode.equals("consumer") || config.mode.equals("both");
+
+        JsonNode schema = null;
+        if (runProducers) {
+            schema = loadSchema(config.schemaFile);
+        }
+
+        AtomicBoolean         running         = new AtomicBoolean(true);
+        MetricsCollector      producerMetrics = new MetricsCollector("PRODUCER");
+        MetricsCollector      consumerMetrics = new MetricsCollector("CONSUMER");
+        List<PerfConsumer>    consumers       = new ArrayList<>();
+
+        int totalThreads = (runProducers ? config.numProducers : 0)
+                         + (runConsumers ? config.numConsumers : 0);
+
+        ExecutorService          executor  = Executors.newFixedThreadPool(totalThreads);
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+
+        // Start producers
+        if (runProducers) {
+            log("Starting " + config.numProducers + " producer(s) on topic '" + config.topic + "'");
+            for (int i = 0; i < config.numProducers; i++) {
+                executor.submit(new PerfProducer(
+                    i, config.topic, createKafkaProducer(), schema, producerMetrics, running));
+            }
+        }
+
+        // Start consumers
+        if (runConsumers) {
+            log("Starting " + config.numConsumers + " consumer(s) on topic '" + config.topic + "'");
+            for (int i = 0; i < config.numConsumers; i++) {
+                PerfConsumer pc = new PerfConsumer(
+                    i, config.topic, createKafkaConsumer(i), consumerMetrics, running);
+                consumers.add(pc);
+                executor.submit(pc);
+            }
+        }
+
+        log("Running for " + config.durationSeconds + "s, reporting every "
+            + config.reportIntervalSeconds + "s\n");
+
+        // Periodic metrics reporting
+        scheduler.scheduleAtFixedRate(() -> {
+            System.out.printf("[%s]%n", LocalTime.now().format(TIME_FMT));
+            if (runProducers) producerMetrics.printWindowStats();
+            if (runConsumers) consumerMetrics.printWindowStats();
+        }, config.reportIntervalSeconds, config.reportIntervalSeconds, TimeUnit.SECONDS);
+
+        // Wait for configured test duration
+        Thread.sleep(config.durationSeconds * 1_000L);
+
+        // Shutdown
+        System.out.println();
+        log("Test complete – shutting down...");
+        running.set(false);
+        consumers.forEach(PerfConsumer::stop);
+
+        scheduler.shutdown();
+        executor.shutdown();
+        boolean clean = executor.awaitTermination(15, TimeUnit.SECONDS);
+        if (!clean) {
+            System.err.println("Warning: some workers did not stop within the grace period.");
+            executor.shutdownNow();
+        }
+
+        // Final summary
+        System.out.println("\n=== Final Results ===");
+        if (runProducers) producerMetrics.printTotalStats();
+        if (runConsumers) consumerMetrics.printTotalStats();
+        System.out.println();
+    }
+
+    // -------------------------------------------------------------------------
+    // Kafka client factories
+    // -------------------------------------------------------------------------
+
+    private KafkaProducer<String, String> createKafkaProducer() {
+        Properties props = new Properties();
+        // Defaults
+        props.setProperty("bootstrap.servers", config.bootstrapServers);
+        props.setProperty("key.serializer",
+            "org.apache.kafka.common.serialization.StringSerializer");
+        props.setProperty("value.serializer",
+            "org.apache.kafka.common.serialization.StringSerializer");
+        // User overrides
+        config.producerConfig.forEach(props::setProperty);
+        return new KafkaProducer<>(props);
+    }
+
+    private KafkaConsumer<String, String> createKafkaConsumer(int instanceId) {
+        Properties props = new Properties();
+        // Defaults
+        props.setProperty("bootstrap.servers", config.bootstrapServers);
+        props.setProperty("key.deserializer",
+            "org.apache.kafka.common.serialization.StringDeserializer");
+        props.setProperty("value.deserializer",
+            "org.apache.kafka.common.serialization.StringDeserializer");
+        props.setProperty("group.id",          "kafka-perf-group");
+        props.setProperty("auto.offset.reset", "latest");
+        // User overrides (may change group.id, auto.offset.reset, etc.)
+        config.consumerConfig.forEach(props::setProperty);
+        // Always assign a unique client.id so multiple instances don't clash
+        props.setProperty("client.id", "kafka-perf-consumer-" + instanceId);
+        return new KafkaConsumer<>(props);
+    }
+
+    // -------------------------------------------------------------------------
+    // Schema loading
+    // -------------------------------------------------------------------------
+
+    /**
+     * Try to load the schema as a filesystem path first; fall back to classpath
+     * resource if the file does not exist on disk.
+     */
+    private JsonNode loadSchema(String schemaPath) throws Exception {
+        File file = new File(schemaPath);
+        if (file.exists()) {
+            return mapper.readTree(file);
+        }
+        try (InputStream is = getClass().getClassLoader().getResourceAsStream(schemaPath)) {
+            if (is != null) {
+                return mapper.readTree(is);
+            }
+        }
+        throw new RuntimeException("Schema file not found: " + schemaPath);
+    }
+
+    // -------------------------------------------------------------------------
+    // Output helpers
+    // -------------------------------------------------------------------------
+
+    private void printHeader() {
+        System.out.println("=== Kafka Performance Test ===");
+        System.out.printf("  Bootstrap servers  : %s%n",  config.bootstrapServers);
+        System.out.printf("  Topic              : %s%n",  config.topic);
+        System.out.printf("  Mode               : %s%n",  config.mode.toUpperCase());
+        if (config.mode.equals("producer") || config.mode.equals("both"))
+            System.out.printf("  Producers          : %d%n",  config.numProducers);
+        if (config.mode.equals("consumer") || config.mode.equals("both"))
+            System.out.printf("  Consumers          : %d%n",  config.numConsumers);
+        System.out.printf("  Duration           : %ds%n", config.durationSeconds);
+        System.out.printf("  Report interval    : %ds%n", config.reportIntervalSeconds);
+        if (config.mode.equals("producer") || config.mode.equals("both"))
+            System.out.printf("  Schema file        : %s%n", config.schemaFile);
+        System.out.println();
+    }
+
+    private void log(String msg) {
+        System.out.printf("[%s] %s%n", LocalTime.now().format(TIME_FMT), msg);
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "bootstrapServers": "localhost:9092",
+  "topic": "perf-test",
+  "mode": "both",
+  "numProducers": 2,
+  "numConsumers": 2,
+  "durationSeconds": 60,
+  "reportIntervalSeconds": 5,
+  "schemaFile": "schema.json",
+  "producerConfig": {
+    "acks": "1",
+    "linger.ms": "5",
+    "batch.size": "65536",
+    "compression.type": "none"
+  },
+  "consumerConfig": {
+    "group.id": "kafka-perf-group",
+    "auto.offset.reset": "latest"
+  }
+}

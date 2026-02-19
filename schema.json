@@ -1,0 +1,65 @@
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 20
+    },
+    "timestamp": {
+      "type": "integer",
+      "minimum": 1000000000000,
+      "maximum": 9999999999999
+    },
+    "userId": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 15
+    },
+    "action": {
+      "type": "string",
+      "enum": ["click", "view", "purchase", "like", "share", "comment"]
+    },
+    "amount": {
+      "type": "number",
+      "minimum": 0.01,
+      "maximum": 9999.99
+    },
+    "quantity": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "active": {
+      "type": "boolean"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 10
+      },
+      "minItems": 1,
+      "maxItems": 5
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": ["web", "mobile", "api", "batch"]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "region": {
+          "type": "string",
+          "enum": ["us-east", "us-west", "eu-central", "ap-southeast"]
+        }
+      }
+    }
+  }
+}
