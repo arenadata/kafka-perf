@@ -6,6 +6,7 @@
   "numConsumers": 5,
   "durationSeconds": 60,
   "reportIntervalSeconds": 5,
+  "schemaType": "json",
   "schemaFile": "schema.json",
   "producerConfig": {
     "acks": "1",

@@ -1,0 +1,33 @@
+{
+  "type": "record",
+  "name": "Event",
+  "namespace": "io.arenadata.kafka.perf",
+  "fields": [
+    {"name": "id",        "type": "string"},
+    {"name": "timestamp", "type": "long"},
+    {"name": "userId",    "type": "string"},
+    {"name": "action",    "type": {
+      "type": "enum",
+      "name": "Action",
+      "symbols": ["CLICK", "VIEW", "PURCHASE", "LIKE", "SHARE", "COMMENT"]
+    }},
+    {"name": "amount",   "type": "double"},
+    {"name": "quantity", "type": "int"},
+    {"name": "active",   "type": "boolean"},
+    {"name": "tags",     "type": {"type": "array", "items": "string"}},
+    {"name": "note",     "type": ["null", "string"], "default": null},
+    {"name": "metadata", "type": {
+      "type": "record",
+      "name": "Metadata",
+      "fields": [
+        {"name": "source",  "type": {
+          "type": "enum",
+          "name": "Source",
+          "symbols": ["WEB", "MOBILE", "API", "BATCH"]
+        }},
+        {"name": "version", "type": "int"},
+        {"name": "region",  "type": "string"}
+      ]
+    }}
+  ]
+}

@@ -21,6 +21,8 @@ public class AppConfig {
     public int    durationSeconds  = 60;
     public int    reportIntervalSeconds = 5;
     public String schemaFile       = "schema.json";
+    /** json | avro */
+    public String schemaType       = "json";
 
     /** Extra Kafka producer properties (override defaults). */
     public Map<String, String> producerConfig = new HashMap<>();
@@ -37,7 +39,8 @@ public class AppConfig {
             String file = Files.readString(configPath);
             ObjectMapper mapper = new ObjectMapper();
             AppConfig cfg = mapper.readValue(file, AppConfig.class);
-            cfg.mode = cfg.mode.toLowerCase();
+            cfg.mode       = cfg.mode.toLowerCase();
+            cfg.schemaType = cfg.schemaType.toLowerCase();
             return cfg;
         }
         return new AppConfig();
@@ -52,5 +55,7 @@ public class AppConfig {
         if (numConsumers < 1)          throw new IllegalArgumentException("numConsumers must be >= 1");
         if (durationSeconds < 1)       throw new IllegalArgumentException("durationSeconds must be >= 1");
         if (reportIntervalSeconds < 1) throw new IllegalArgumentException("reportIntervalSeconds must be >= 1");
+        if (!schemaType.equals("json") && !schemaType.equals("avro"))
+            throw new IllegalArgumentException("schemaType must be 'json' or 'avro'; got: " + schemaType);
     }
 }

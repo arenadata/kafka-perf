@@ -1,6 +1,6 @@
 # kafka-perf
 
-A lightweight Apache Kafka performance testing tool that runs configurable numbers of producers and consumers in parallel, generates random JSON messages from a JSON Schema, and reports throughput metrics (messages/s, MB/s).
+A lightweight Apache Kafka performance testing tool that runs configurable numbers of producers and consumers in parallel, generates random messages from a JSON Schema or Avro Schema, and reports throughput metrics (messages/s, MB/s).
 
 ## Prerequisites
 
@@ -21,7 +21,7 @@ Produces a self-contained fat JAR at `target/kafka-perf.jar`.
 ## Quick start
 
 ```bash
-# edit config.json and schema.json to match your environment, then:
+# edit config.json and schema.json (or schema.avsc) to match your environment, then:
 java -jar target/kafka-perf.jar config.json
 ```
 
@@ -38,6 +38,7 @@ All settings live in a JSON file (default: `config.json` in the working director
   "numConsumers":     2,
   "durationSeconds":  60,
   "reportIntervalSeconds": 5,
+  "schemaType":       "json",
   "schemaFile":       "schema.json",
   "producerConfig": {
     "acks":             "1",
@@ -61,7 +62,8 @@ All settings live in a JSON file (default: `config.json` in the working director
 | `numConsumers` | int | `1` | Number of parallel consumer threads |
 | `durationSeconds` | int | `60` | How long to run the test |
 | `reportIntervalSeconds` | int | `5` | How often to print interval metrics |
-| `schemaFile` | string | `schema.json` | Path to the JSON Schema file (required in `producer`/`both` mode) |
+| `schemaType` | string | `json` | Message format: `json` or `avro` |
+| `schemaFile` | string | `schema.json` | Path to the schema file (required in `producer`/`both` mode) |
 | `producerConfig` | map | — | Any extra [Kafka producer properties](https://kafka.apache.org/documentation/#producerconfigs) |
 | `consumerConfig` | map | — | Any extra [Kafka consumer properties](https://kafka.apache.org/documentation/#consumerconfigs) |
 
@@ -71,7 +73,7 @@ All settings live in a JSON file (default: `config.json` in the working director
 
 ## JSON Schema
 
-Producers generate random messages by reading a JSON Schema file. A rich example is provided in `schema.json`.
+Set `schemaType` to `json` (the default) and point `schemaFile` at a JSON Schema file. A rich example is provided in `schema.json`.
 
 Supported JSON Schema keywords:
 
@@ -87,7 +89,7 @@ Supported JSON Schema keywords:
 
 Nesting is supported to arbitrary depth.
 
-### Example schema
+### Example JSON schema
 
 ```json
 {
@@ -105,6 +107,66 @@ Nesting is supported to arbitrary depth.
       "maxItems": 5
     }
   }
+}
+```
+
+## Avro Schema
+
+Set `schemaType` to `avro` and point `schemaFile` at an Avro Schema file (`.avsc`). Messages are serialized using Avro binary encoding. A rich example is provided in `schema.avsc`.
+
+Supported Avro types:
+
+| Category | Types |
+|---|---|
+| Primitives | `null`, `boolean`, `int`, `long`, `float`, `double`, `bytes`, `string` |
+| Complex | `record`, `enum`, `array`, `map`, `fixed` |
+| Union | `["null", "T"]` and multi-type unions – a non-null branch is always preferred |
+
+Random values are generated for every field. Arrays and maps produce 1–5 elements per message. For `union` fields, a non-null type is always chosen so no fields are silently omitted.
+
+### Example Avro schema (`schema.avsc`)
+
+```json
+{
+  "type": "record",
+  "name": "Event",
+  "namespace": "io.arenadata.kafka.perf",
+  "fields": [
+    {"name": "id",        "type": "string"},
+    {"name": "timestamp", "type": "long"},
+    {"name": "action",    "type": {
+      "type": "enum", "name": "Action",
+      "symbols": ["CLICK", "VIEW", "PURCHASE", "LIKE", "SHARE"]
+    }},
+    {"name": "amount",   "type": "double"},
+    {"name": "active",   "type": "boolean"},
+    {"name": "tags",     "type": {"type": "array", "items": "string"}},
+    {"name": "note",     "type": ["null", "string"], "default": null},
+    {"name": "metadata", "type": {
+      "type": "record", "name": "Metadata",
+      "fields": [
+        {"name": "source",  "type": {
+          "type": "enum", "name": "Source",
+          "symbols": ["WEB", "MOBILE", "API", "BATCH"]
+        }},
+        {"name": "version", "type": "int"},
+        {"name": "region",  "type": "string"}
+      ]
+    }}
+  ]
+}
+```
+
+### Avro config example
+
+```json
+{
+  "bootstrapServers": "localhost:9092",
+  "topic":       "perf-test-avro",
+  "mode":        "producer",
+  "numProducers": 4,
+  "schemaType":  "avro",
+  "schemaFile":  "schema.avsc"
 }
 ```
 
@@ -135,6 +197,7 @@ java -jar target/kafka-perf.jar --help
   Consumers          : 2
   Duration           : 60s
   Report interval    : 5s
+  Schema type        : JSON
   Schema file        : schema.json
 
 [10:15:00] Starting 2 producer(s) on topic 'perf-test'
@@ -209,18 +272,22 @@ kafka-perf/
 ├── pom.xml
 ├── config.json          # example configuration
 ├── schema.json          # example JSON Schema
+├── schema.avsc          # example Avro Schema
 └── src/main/java/io/arenadata/kafka/perf/
     ├── Main.java
     ├── config/
-    │   └── AppConfig.java          # configuration POJO
+    │   └── AppConfig.java              # configuration POJO
     ├── generator/
-    │   └── JsonSchemaGenerator.java # random JSON from schema
+    │   ├── MessageGenerator.java       # common interface
+    │   ├── JsonMessageGenerator.java   # random JSON from JSON Schema
+    │   ├── JsonSchemaGenerator.java    # JSON Schema traversal logic
+    │   └── AvroSchemaGenerator.java    # random messages from Avro Schema
     ├── metrics/
-    │   └── MetricsCollector.java   # thread-safe throughput counters
+    │   └── MetricsCollector.java       # thread-safe throughput counters
     ├── producer/
-    │   └── PerfProducer.java       # producer worker (Runnable)
+    │   └── PerfProducer.java           # producer worker (Runnable)
     ├── consumer/
-    │   └── PerfConsumer.java       # consumer worker (Runnable)
+    │   └── PerfConsumer.java           # consumer worker (Runnable)
     └── runner/
-        └── TestRunner.java         # orchestrator
+        └── TestRunner.java             # orchestrator
 ```

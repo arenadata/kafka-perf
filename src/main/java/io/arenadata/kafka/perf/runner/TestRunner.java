@@ -5,9 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.arenadata.kafka.perf.config.AppConfig;
 import io.arenadata.kafka.perf.consumer.PerfConsumer;
+import io.arenadata.kafka.perf.generator.AvroSchemaGenerator;
+import io.arenadata.kafka.perf.generator.JsonMessageGenerator;
+import io.arenadata.kafka.perf.generator.MessageGenerator;
 import io.arenadata.kafka.perf.metrics.MetricsCollector;
 import io.arenadata.kafka.perf.producer.PerfProducer;
 
+import org.apache.avro.Schema;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 
@@ -38,9 +42,15 @@ public class TestRunner {
         boolean runProducers = config.mode.equals("producer") || config.mode.equals("both");
         boolean runConsumers = config.mode.equals("consumer") || config.mode.equals("both");
 
-        JsonNode schema = null;
+        // Load schema once; each producer gets its own MessageGenerator instance
+        JsonNode jsonSchema = null;
+        Schema   avroSchema = null;
         if (runProducers) {
-            schema = loadSchema(config.schemaFile);
+            if ("avro".equals(config.schemaType)) {
+                avroSchema = loadAvroSchema(config.schemaFile);
+            } else {
+                jsonSchema = loadJsonSchema(config.schemaFile);
+            }
         }
 
         AtomicBoolean         running         = new AtomicBoolean(true);
@@ -54,12 +64,17 @@ public class TestRunner {
         ExecutorService          executor  = Executors.newFixedThreadPool(totalThreads);
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
 
-        // Start producers
+        // Start producers – each gets its own generator so Random is not shared
         if (runProducers) {
             log("Starting " + config.numProducers + " producer(s) on topic '" + config.topic + "'");
+            final JsonNode finalJsonSchema = jsonSchema;
+            final Schema   finalAvroSchema = avroSchema;
             for (int i = 0; i < config.numProducers; i++) {
+                MessageGenerator gen = "avro".equals(config.schemaType)
+                    ? new AvroSchemaGenerator(finalAvroSchema)
+                    : new JsonMessageGenerator(finalJsonSchema);
                 executor.submit(new PerfProducer(
-                    i, config.topic, createKafkaProducer(), schema, producerMetrics, running));
+                    i, config.topic, createKafkaProducer(), gen, producerMetrics, running));
             }
         }
 
@@ -112,14 +127,14 @@ public class TestRunner {
     // Kafka client factories
     // -------------------------------------------------------------------------
 
-    private KafkaProducer<String, String> createKafkaProducer() {
+    private KafkaProducer<String, byte[]> createKafkaProducer() {
         Properties props = new Properties();
         // Defaults
         props.setProperty("bootstrap.servers", config.bootstrapServers);
         props.setProperty("key.serializer",
             "org.apache.kafka.common.serialization.StringSerializer");
         props.setProperty("value.serializer",
-            "org.apache.kafka.common.serialization.StringSerializer");
+            "org.apache.kafka.common.serialization.ByteArraySerializer");
         // User overrides
         config.producerConfig.forEach(props::setProperty);
         return new KafkaProducer<>(props);
@@ -147,10 +162,9 @@ public class TestRunner {
     // -------------------------------------------------------------------------
 
     /**
-     * Try to load the schema as a filesystem path first; fall back to classpath
-     * resource if the file does not exist on disk.
+     * Load a JSON Schema from the filesystem, falling back to the classpath.
      */
-    private JsonNode loadSchema(String schemaPath) throws Exception {
+    private JsonNode loadJsonSchema(String schemaPath) throws Exception {
         File file = new File(schemaPath);
         if (file.exists()) {
             return mapper.readTree(file);
@@ -160,7 +174,23 @@ public class TestRunner {
                 return mapper.readTree(is);
             }
         }
-        throw new RuntimeException("Schema file not found: " + schemaPath);
+        throw new RuntimeException("JSON schema file not found: " + schemaPath);
+    }
+
+    /**
+     * Load an Avro Schema (.avsc) from the filesystem, falling back to the classpath.
+     */
+    private Schema loadAvroSchema(String schemaPath) throws Exception {
+        File file = new File(schemaPath);
+        if (file.exists()) {
+            return new Schema.Parser().parse(file);
+        }
+        try (InputStream is = getClass().getClassLoader().getResourceAsStream(schemaPath)) {
+            if (is != null) {
+                return new Schema.Parser().parse(is);
+            }
+        }
+        throw new RuntimeException("Avro schema file not found: " + schemaPath);
     }
 
     // -------------------------------------------------------------------------
@@ -178,8 +208,10 @@ public class TestRunner {
             System.out.printf("  Consumers          : %d%n",  config.numConsumers);
         System.out.printf("  Duration           : %ds%n", config.durationSeconds);
         System.out.printf("  Report interval    : %ds%n", config.reportIntervalSeconds);
-        if (config.mode.equals("producer") || config.mode.equals("both"))
+        if (config.mode.equals("producer") || config.mode.equals("both")) {
+            System.out.printf("  Schema type        : %s%n", config.schemaType.toUpperCase());
             System.out.printf("  Schema file        : %s%n", config.schemaFile);
+        }
         System.out.println();
     }
 
