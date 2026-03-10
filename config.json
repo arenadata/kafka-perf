@@ -1,9 +1,9 @@
 {
-  "bootstrapServers": "localhost:9092",
-  "topic": "perf-test",
+  "bootstrapServers": "kafka-01.localdomain:9092",
+  "topic": "testing",
   "mode": "both",
-  "numProducers": 2,
-  "numConsumers": 2,
+  "numProducers": 5,
+  "numConsumers": 5,
   "durationSeconds": 60,
   "reportIntervalSeconds": 5,
   "schemaFile": "schema.json",
@@ -11,10 +11,18 @@
     "acks": "1",
     "linger.ms": "5",
     "batch.size": "65536",
-    "compression.type": "none"
+    "compression.type": "none",
+    "security.protocol": "SSL",
+    "ssl.truststore.location": "truststore.jks",
+    "ssl.truststore.password": "changeme",
+    "ssl.truststore.type": "JKS"
   },
   "consumerConfig": {
     "group.id": "kafka-perf-group",
-    "auto.offset.reset": "latest"
+    "auto.offset.reset": "earliest",
+    "security.protocol": "SSL",
+    "ssl.truststore.location": "truststore.jks",
+    "ssl.truststore.password": "changeme",
+    "ssl.truststore.type": "JKS"
   }
 }

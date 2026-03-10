@@ -3,8 +3,9 @@ package io.arenadata.kafka.perf.config;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import java.io.File;
-import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -27,28 +28,19 @@ public class AppConfig {
     public Map<String, String> consumerConfig = new HashMap<>();
 
     /**
-     * Load configuration from a file path, falling back to a classpath resource
+     * Load configuration from a file path, falling back to the default values
      * if the file does not exist on disk.
      */
     public static AppConfig load(String path) throws Exception {
-        ObjectMapper mapper = new ObjectMapper();
-
-        File file = new File(path);
-        if (file.exists()) {
+        Path configPath = Paths.get(path);
+        if (Files.exists(configPath)) {
+            String file = Files.readString(configPath);
+            ObjectMapper mapper = new ObjectMapper();
             AppConfig cfg = mapper.readValue(file, AppConfig.class);
             cfg.mode = cfg.mode.toLowerCase();
             return cfg;
         }
-
-        try (InputStream is = AppConfig.class.getClassLoader().getResourceAsStream(path)) {
-            if (is != null) {
-                AppConfig cfg = mapper.readValue(is, AppConfig.class);
-                cfg.mode = cfg.mode.toLowerCase();
-                return cfg;
-            }
-        }
-
-        throw new RuntimeException("Config file not found: " + path);
+        return new AppConfig();
     }
 
     public void validate() {

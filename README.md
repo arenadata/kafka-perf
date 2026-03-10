@@ -154,6 +154,54 @@ java -jar target/kafka-perf.jar --help
   [CONSUMER]  total 5,713,988 msgs  |  avg 95,233.1 msg/s  |  9.081 MB/s
 ```
 
+## Troubleshooting
+
+### Consumer reads 0 messages despite existing data in the topic
+
+**Symptom:** the test runs without errors but every interval line is blank and the final result shows `total 0 msgs`.
+
+**Cause:** Kafka's `auto.offset.reset` setting only applies when a consumer group has **no committed offsets** for a partition. Once a group has consumed and committed offsets — even from a previous test run — Kafka always resumes from those committed positions. If the group previously reached the end of the topic, there is nothing left to read and `auto.offset.reset: earliest` has no effect.
+
+Verify with the Kafka CLI:
+
+```bash
+kafka-consumer-groups.sh \
+  --bootstrap-server <brokers> \
+  --command-config ssl.properties \
+  --describe --group kafka-perf-group
+```
+
+If `LAG` is `0` on all partitions the group is already at the end of the log.
+
+**Fix 1 — reset offsets before the run (re-read existing messages):**
+
+```bash
+kafka-consumer-groups.sh \
+  --bootstrap-server <brokers> \
+  --command-config ssl.properties \
+  --group kafka-perf-group \
+  --topic <topic> \
+  --reset-offsets --to-earliest --execute
+```
+
+**Fix 2 — use a unique group per run (no reset needed):**
+
+Set a distinct `group.id` in `consumerConfig` for each test, for example:
+
+```json
+"consumerConfig": {
+  "group.id": "kafka-perf-run-1"
+}
+```
+
+A brand-new group has no committed offsets, so `auto.offset.reset: earliest` takes effect immediately.
+
+**Fix 3 — measure real-time throughput instead of replay:**
+
+Use `mode: both` so producers generate fresh messages while consumers run. Consumers will always have new data to read regardless of prior committed offsets.
+
+---
+
 ## Project structure
 
 ```
@@ -161,7 +209,7 @@ kafka-perf/
 ├── pom.xml
 ├── config.json          # example configuration
 ├── schema.json          # example JSON Schema
-└── src/main/java/io/arenadata/kafka/
+└── src/main/java/io/arenadata/kafka/perf/
     ├── Main.java
     ├── config/
     │   └── AppConfig.java          # configuration POJO
