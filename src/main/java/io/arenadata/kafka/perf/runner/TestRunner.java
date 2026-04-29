@@ -79,11 +79,12 @@ public class TestRunner {
         }
 
         // Start consumers
+        boolean autoStop = config.mode.equals("consumer");
         if (runConsumers) {
             log("Starting " + config.numConsumers + " consumer(s) on topic '" + config.topic + "'");
             for (int i = 0; i < config.numConsumers; i++) {
                 PerfConsumer pc = new PerfConsumer(
-                    i, config.topic, createKafkaConsumer(i), consumerMetrics, running);
+                    i, config.topic, createKafkaConsumer(i), consumerMetrics, running, autoStop);
                 consumers.add(pc);
                 executor.submit(pc);
             }
@@ -99,12 +100,15 @@ public class TestRunner {
             if (runConsumers) consumerMetrics.printWindowStats();
         }, config.reportIntervalSeconds, config.reportIntervalSeconds, TimeUnit.SECONDS);
 
-        // Wait for configured test duration
-        Thread.sleep(config.durationSeconds * 1_000L);
+        // Wait for configured test duration, or until consumers signal early exit
+        long deadline = System.currentTimeMillis() + config.durationSeconds * 1_000L;
+        while (running.get() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(250);
+        }
 
         // Shutdown
         System.out.println();
-        log("Test complete – shutting down...");
+        log(running.get() ? "Test complete – shutting down..." : "All messages consumed – shutting down early...");
         running.set(false);
         consumers.forEach(PerfConsumer::stop);
 
