@@ -81,10 +81,12 @@ public class TestRunner {
         // Start consumers
         boolean autoStop = config.mode.equals("consumer");
         if (runConsumers) {
-            log("Starting " + config.numConsumers + " consumer(s) on topic '" + config.topic + "'");
+            log("Starting " + config.numConsumers + " consumer(s) on topic '" + config.topic + "'"
+                + (config.consumerPauseMs > 0 ? " with a " + config.consumerPauseMs + "ms pause per message" : ""));
             for (int i = 0; i < config.numConsumers; i++) {
                 PerfConsumer pc = new PerfConsumer(
-                    i, config.topic, createKafkaConsumer(i), consumerMetrics, running, autoStop);
+                    i, config.topic, createKafkaConsumer(i), consumerMetrics, running, autoStop,
+                    config.consumerPauseMs);
                 consumers.add(pc);
                 executor.submit(pc);
             }
@@ -208,8 +210,11 @@ public class TestRunner {
         System.out.printf("  Mode               : %s%n",  config.mode.toUpperCase());
         if (config.mode.equals("producer") || config.mode.equals("both"))
             System.out.printf("  Producers          : %d%n",  config.numProducers);
-        if (config.mode.equals("consumer") || config.mode.equals("both"))
+        if (config.mode.equals("consumer") || config.mode.equals("both")) {
             System.out.printf("  Consumers          : %d%n",  config.numConsumers);
+            if (config.consumerPauseMs > 0)
+                System.out.printf("  Consumer pause     : %dms%n", config.consumerPauseMs);
+        }
         System.out.printf("  Duration           : %ds%n", config.durationSeconds);
         System.out.printf("  Report interval    : %ds%n", config.reportIntervalSeconds);
         if (config.mode.equals("producer") || config.mode.equals("both")) {

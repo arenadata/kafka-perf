@@ -38,6 +38,7 @@ All settings live in a JSON file (default: `config.json` in the working director
   "numConsumers":     2,
   "durationSeconds":  60,
   "reportIntervalSeconds": 5,
+  "consumerPauseMs":  0,
   "schemaType":       "json",
   "schemaFile":       "schema.json",
   "producerConfig": {
@@ -62,6 +63,7 @@ All settings live in a JSON file (default: `config.json` in the working director
 | `numConsumers` | int | `1` | Number of parallel consumer threads |
 | `durationSeconds` | int | `60` | How long to run the test |
 | `reportIntervalSeconds` | int | `5` | How often to print interval metrics |
+| `consumerPauseMs` | long | `0` | Synthetic processing time (ms) each consumer sleeps after every message; used to emulate consumer lag |
 | `schemaType` | string | `json` | Message format: `json` or `avro` |
 | `schemaFile` | string | `schema.json` | Path to the schema file (required in `producer`/`both` mode) |
 | `producerConfig` | map | — | Any extra [Kafka producer properties](https://kafka.apache.org/documentation/#producerconfigs) |
@@ -70,6 +72,8 @@ All settings live in a JSON file (default: `config.json` in the working director
 **Parallelism:** each producer and each consumer runs in its own dedicated thread. Set `numProducers` / `numConsumers` to the desired thread count for each role.
 
 **Consumer group:** all consumer instances share the same `group.id`, so Kafka distributes partitions among them. For full parallelism ensure the topic has at least as many partitions as `numConsumers`.
+
+**Emulating consumer lag:** set `consumerPauseMs` to a positive value to make every consumer sleep for that long after each message it reads, as if it were processing the message. With producers running at full speed this throttles consumption and lets lag build up in the consumer group. Each consumer then handles at most `1000 / consumerPauseMs` msg/s, so e.g. `"consumerPauseMs": 10` with 2 consumers caps consumption at about 200 msg/s. Because the pause is applied to every record in a poll, a single poll can take `max.poll.records × consumerPauseMs` ms (default `max.poll.records` is 500). Keep that product well below the Kafka consumer `max.poll.interval.ms` (default 300000), otherwise the broker will consider the consumer dead and rebalance the group. Lower `max.poll.records` in `consumerConfig` if you need long per-message pauses.
 
 ## JSON Schema
 

@@ -1,5 +1,6 @@
 package io.arenadata.kafka.perf.consumer;
 
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.TopicPartition;
@@ -22,11 +23,19 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * signals shutdown (via the shared {@code running} flag) as soon as all
  * assigned partitions have been fully consumed.  This is intended for
  * consumer-only mode where no producer is adding new messages.
+ *
+ * <p>When {@code pauseMs} is greater than zero the worker sleeps for that long
+ * after every consumed record, emulating the time it takes to process a
+ * message.  This artificially slows the consumer down so that consumer lag
+ * can be emulated.  The sleep is split into short slices and checks the
+ * {@code running} flag, so shutdown is not delayed by a long pause.
  */
 public class PerfConsumer implements Runnable {
 
     /** Number of consecutive empty polls before checking end offsets. */
     private static final int EMPTY_POLL_THRESHOLD = 3;
+    /** Upper bound of a single sleep slice, so a long pause stays responsive to stop(). */
+    private static final long PAUSE_SLICE_MS = 100;
 
     private final int                          id;
     private final String                       topic;
@@ -34,18 +43,21 @@ public class PerfConsumer implements Runnable {
     private final MetricsCollector             metrics;
     private final AtomicBoolean                running;
     private final boolean                      autoStop;
+    private final long                         pauseMs;
 
     public PerfConsumer(int id, String topic,
                         KafkaConsumer<String, String> consumer,
                         MetricsCollector metrics,
                         AtomicBoolean running,
-                        boolean autoStop) {
+                        boolean autoStop,
+                        long pauseMs) {
         this.id       = id;
         this.topic    = topic;
         this.consumer = consumer;
         this.metrics  = metrics;
         this.running  = running;
         this.autoStop = autoStop;
+        this.pauseMs  = pauseMs;
     }
 
     @Override
@@ -65,10 +77,14 @@ public class PerfConsumer implements Runnable {
                     }
                 } else {
                     emptyPolls = 0;
-                    records.forEach(r -> {
+                    for (ConsumerRecord<String, String> r : records) {
+                        if (!running.get()) {
+                            break;
+                        }
                         int size = Math.max(0, r.serializedValueSize());
                         metrics.record(size);
-                    });
+                        pause();
+                    }
                 }
             }
         } catch (WakeupException e) {
@@ -88,6 +104,21 @@ public class PerfConsumer implements Runnable {
      */
     public void stop() {
         consumer.wakeup();
+    }
+
+    /**
+     * Sleep for {@code pauseMs} to emulate processing a single message,
+     * waking up early if the test is stopped.
+     */
+    private void pause() throws InterruptedException {
+        if (pauseMs <= 0) {
+            return;
+        }
+        long deadline = System.currentTimeMillis() + pauseMs;
+        long remaining;
+        while (running.get() && (remaining = deadline - System.currentTimeMillis()) > 0) {
+            Thread.sleep(Math.min(remaining, PAUSE_SLICE_MS));
+        }
     }
 
     /**

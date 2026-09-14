@@ -20,6 +20,8 @@ public class AppConfig {
     public int    numConsumers     = 1;
     public int    durationSeconds  = 60;
     public int    reportIntervalSeconds = 5;
+    /** Synthetic per-message processing time (ms) each consumer sleeps after every record; 0 = no pause. */
+    public long   consumerPauseMs  = 0;
     public String schemaFile       = "schema.json";
     /** json | avro */
     public String schemaType       = "json";
@@ -55,6 +57,7 @@ public class AppConfig {
         if (numConsumers < 1)          throw new IllegalArgumentException("numConsumers must be >= 1");
         if (durationSeconds < 1)       throw new IllegalArgumentException("durationSeconds must be >= 1");
         if (reportIntervalSeconds < 1) throw new IllegalArgumentException("reportIntervalSeconds must be >= 1");
+        if (consumerPauseMs < 0)       throw new IllegalArgumentException("consumerPauseMs must be >= 0");
         if (!schemaType.equals("json") && !schemaType.equals("avro"))
             throw new IllegalArgumentException("schemaType must be 'json' or 'avro'; got: " + schemaType);
     }

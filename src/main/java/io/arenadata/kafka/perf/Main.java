@@ -40,6 +40,7 @@ public class Main {
         System.out.println("  numConsumers       Number of parallel consumers (default: 1)");
         System.out.println("  durationSeconds    Test duration in seconds (default: 60)");
         System.out.println("  reportIntervalSeconds  Metrics print interval (default: 5)");
+        System.out.println("  consumerPauseMs    Synthetic per-message processing time in ms for consumers, emulates lag (default: 0)");
         System.out.println("  schemaFile         Path to JSON schema for message generation (default: schema.json)");
         System.out.println("  producerConfig     Map of extra Kafka producer properties");
         System.out.println("  consumerConfig     Map of extra Kafka consumer properties");
