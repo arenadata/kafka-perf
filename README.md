@@ -66,8 +66,9 @@ All settings live in a JSON file (default: `config.json` in the working director
 | `numMessages` | long | `-1` | Total messages to produce and/or consume per active role, shared across that role's threads; `-1` means unlimited |
 | `reportIntervalSeconds` | int | `5` | How often to print interval metrics |
 | `consumerPauseMs` | long | `0` | Synthetic processing time (ms) each consumer sleeps after every message; used to emulate consumer lag |
-| `schemaType` | string | `json` | Message format: `json` or `avro` |
-| `schemaFile` | string | `schema.json` | Path to the schema file (required in `producer`/`both` mode) |
+| `schemaType` | string | `json` | File-based message format: `json` or `avro` |
+| `schemaFile` | string | `schema.json` | Path to the schema file (required for file-based `producer`/`both` mode) |
+| `schemaRegistryUrl` | string | — | Schema Registry base URL; fetches the latest `{topic}-key` and `{topic}-value` schemas instead of using `schemaFile` |
 | `producerConfig` | map | — | Any extra [Kafka producer properties](https://kafka.apache.org/documentation/#producerconfigs) |
 | `consumerConfig` | map | — | Any extra [Kafka consumer properties](https://kafka.apache.org/documentation/#consumerconfigs) |
 
@@ -120,7 +121,7 @@ Nesting is supported to arbitrary depth.
 
 ## Avro Schema
 
-Set `schemaType` to `avro` and point `schemaFile` at an Avro Schema file (`.avsc`). Messages are serialized using Avro binary encoding. A rich example is provided in `schema.avsc`.
+Set `schemaType` to `avro` and point `schemaFile` at an Avro Schema file (`.avsc`). File-based messages are serialized using raw Avro binary encoding. A rich example is provided in `schema.avsc`.
 
 Supported Avro types:
 
@@ -177,6 +178,26 @@ Random values are generated for every field. Arrays and maps produce 1–5 eleme
   "schemaFile":  "schema.avsc"
 }
 ```
+
+## Schema Registry
+
+Set `schemaRegistryUrl` to discover schemas from a Confluent-compatible Schema Registry instead of a local file:
+
+```json
+{
+  "bootstrapServers": "localhost:9092",
+  "topic":            "perf-test",
+  "mode":             "producer",
+  "numProducers":     4,
+  "schemaRegistryUrl": "http://localhost:8081"
+}
+```
+
+For topic `perf-test`, the tool requests the latest versions of `perf-test-key` and `perf-test-value`. Either subject may be absent: an absent key produces null keys, while an absent value produces null values. At least one subject must exist. Avro and JSON Schema are supported, and the key and value may use different types. If the Registry response omits `schemaType`, it defaults to `AVRO`.
+
+Each generated key and value uses the standard Confluent wire format: a magic byte, the four-byte schema ID returned by the Registry, and the JSON or Avro payload. Standard Schema Registry deserializers can therefore consume the records. Registry schemas are loaded once at startup, while each producer thread gets independent random generators.
+
+When `schemaRegistryUrl` is set, `schemaFile` and `schemaType` are not used for message generation. Registry-backed schemas must be self-contained (without Registry references); Registry authentication and custom TLS configuration are not currently supported. Consumer-only runs do not fetch schemas.
 
 ## Running different modes
 
@@ -289,7 +310,10 @@ kafka-perf/
     │   ├── MessageGenerator.java       # common interface
     │   ├── JsonMessageGenerator.java   # random JSON from JSON Schema
     │   ├── JsonSchemaGenerator.java    # JSON Schema traversal logic
-    │   └── AvroSchemaGenerator.java    # random messages from Avro Schema
+    │   ├── AvroSchemaGenerator.java    # random messages from Avro Schema
+    │   └── ConfluentWireFormatGenerator.java # schema-ID framing
+    ├── schema/
+    │   └── SchemaRegistryClient.java   # latest-subject discovery
     ├── metrics/
     │   └── MetricsCollector.java       # thread-safe throughput counters
     ├── producer/

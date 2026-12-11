@@ -42,7 +42,9 @@ public class Main {
         System.out.println("  numMessages        Total messages per active role, shared by its workers; -1 = unlimited (default: -1)");
         System.out.println("  reportIntervalSeconds  Metrics print interval (default: 5)");
         System.out.println("  consumerPauseMs    Synthetic per-message processing time in ms for consumers, emulates lag (default: 0)");
-        System.out.println("  schemaFile         Path to JSON schema for message generation (default: schema.json)");
+        System.out.println("  schemaType         json | avro for file-based message generation (default: json)");
+        System.out.println("  schemaFile         Path to JSON or Avro schema for message generation (default: schema.json)");
+        System.out.println("  schemaRegistryUrl  Schema Registry URL; uses latest {topic}-key and {topic}-value schemas");
         System.out.println("  producerConfig     Map of extra Kafka producer properties");
         System.out.println("  consumerConfig     Map of extra Kafka consumer properties");
     }

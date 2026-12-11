@@ -30,7 +30,7 @@ public class MetricsCollector {
     /**
      * Record one successfully processed message.
      *
-     * @param bytes serialised size of the message value in bytes
+     * @param bytes serialised bytes attributed to the processed message
      */
     public void record(long bytes) {
         totalMessages.incrementAndGet();

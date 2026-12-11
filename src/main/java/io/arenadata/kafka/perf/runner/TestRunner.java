@@ -6,10 +6,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.arenadata.kafka.perf.config.AppConfig;
 import io.arenadata.kafka.perf.consumer.PerfConsumer;
 import io.arenadata.kafka.perf.generator.AvroSchemaGenerator;
+import io.arenadata.kafka.perf.generator.ConfluentWireFormatGenerator;
 import io.arenadata.kafka.perf.generator.JsonMessageGenerator;
 import io.arenadata.kafka.perf.generator.MessageGenerator;
 import io.arenadata.kafka.perf.metrics.MetricsCollector;
 import io.arenadata.kafka.perf.producer.PerfProducer;
+import io.arenadata.kafka.perf.schema.SchemaRegistryClient;
 
 import org.apache.avro.Schema;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -43,14 +45,26 @@ public class TestRunner {
         boolean runProducers = config.mode.equals("producer") || config.mode.equals("both");
         boolean runConsumers = config.mode.equals("consumer") || config.mode.equals("both");
 
-        // Load schema once; each producer gets its own MessageGenerator instance
-        JsonNode jsonSchema = null;
-        Schema   avroSchema = null;
+        // Load schemas once; each producer gets its own MessageGenerator instances
+        SchemaDefinition keySchema = null;
+        SchemaDefinition valueSchema = null;
         if (runProducers) {
-            if ("avro".equals(config.schemaType)) {
-                avroSchema = loadAvroSchema(config.schemaFile);
+            if (useSchemaRegistry()) {
+                SchemaRegistryClient registry = new SchemaRegistryClient(config.schemaRegistryUrl);
+                String keySubject = config.topic + "-key";
+                String valueSubject = config.topic + "-value";
+                SchemaRegistryClient.SchemaMetadata keyMetadata = registry.getLatestSchema(keySubject);
+                SchemaRegistryClient.SchemaMetadata valueMetadata = registry.getLatestSchema(valueSubject);
+                if (keyMetadata == null && valueMetadata == null) {
+                    throw new IllegalArgumentException("No schemas found for subjects '" + keySubject
+                        + "' and '" + valueSubject + "'");
+                }
+                keySchema = keyMetadata == null ? null : loadRegistrySchema(keySubject, keyMetadata);
+                valueSchema = valueMetadata == null ? null : loadRegistrySchema(valueSubject, valueMetadata);
+            } else if ("avro".equals(config.schemaType)) {
+                valueSchema = new SchemaDefinition(null, loadAvroSchema(config.schemaFile), null);
             } else {
-                jsonSchema = loadJsonSchema(config.schemaFile);
+                valueSchema = new SchemaDefinition(loadJsonSchema(config.schemaFile), null, null);
             }
         }
 
@@ -68,17 +82,16 @@ public class TestRunner {
         ExecutorService          executor  = Executors.newFixedThreadPool(totalThreads);
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
 
-        // Start producers – each gets its own generator so Random is not shared
+        // Start producers – each gets its own generators so Random is not shared
         if (runProducers) {
             log("Starting " + config.numProducers + " producer(s) on topic '" + config.topic + "'");
-            final JsonNode finalJsonSchema = jsonSchema;
-            final Schema   finalAvroSchema = avroSchema;
+            final SchemaDefinition finalKeySchema = keySchema;
+            final SchemaDefinition finalValueSchema = valueSchema;
             for (int i = 0; i < config.numProducers; i++) {
-                MessageGenerator gen = "avro".equals(config.schemaType)
-                    ? new AvroSchemaGenerator(finalAvroSchema)
-                    : new JsonMessageGenerator(finalJsonSchema);
+                MessageGenerator keyGenerator = finalKeySchema == null ? null : finalKeySchema.newGenerator();
+                MessageGenerator valueGenerator = finalValueSchema == null ? null : finalValueSchema.newGenerator();
                 producerTasks.add(executor.submit(new PerfProducer(
-                    i, config.topic, createKafkaProducer(), gen, producerMetrics, running,
+                    i, config.topic, createKafkaProducer(), keyGenerator, valueGenerator, producerMetrics, running,
                     config.numMessages, messagesClaimed)));
             }
         }
@@ -151,12 +164,12 @@ public class TestRunner {
     // Kafka client factories
     // -------------------------------------------------------------------------
 
-    private KafkaProducer<String, byte[]> createKafkaProducer() {
+    private KafkaProducer<byte[], byte[]> createKafkaProducer() {
         Properties props = new Properties();
         // Defaults
         props.setProperty("bootstrap.servers", config.bootstrapServers);
         props.setProperty("key.serializer",
-            "org.apache.kafka.common.serialization.StringSerializer");
+            "org.apache.kafka.common.serialization.ByteArraySerializer");
         props.setProperty("value.serializer",
             "org.apache.kafka.common.serialization.ByteArraySerializer");
         // User overrides
@@ -184,6 +197,39 @@ public class TestRunner {
     // -------------------------------------------------------------------------
     // Schema loading
     // -------------------------------------------------------------------------
+
+    private boolean useSchemaRegistry() {
+        return config.schemaRegistryUrl != null;
+    }
+
+    private SchemaDefinition loadRegistrySchema(
+        String subject, SchemaRegistryClient.SchemaMetadata metadata) {
+        if (!metadata.schemaType().equals("AVRO") && !metadata.schemaType().equals("JSON")) {
+            throw new IllegalArgumentException("Unsupported schemaType '" + metadata.schemaType()
+                + "' for subject '" + subject + "'");
+        }
+        try {
+            if (metadata.schemaType().equals("AVRO")) {
+                return new SchemaDefinition(null, new Schema.Parser().parse(metadata.schema()), metadata.id());
+            }
+            JsonNode jsonSchema = mapper.readTree(metadata.schema());
+            if (jsonSchema == null || !jsonSchema.isObject()) {
+                throw new IllegalArgumentException("JSON Schema must be an object");
+            }
+            return new SchemaDefinition(jsonSchema, null, metadata.id());
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Failed to parse schema for subject '" + subject + "'", e);
+        }
+    }
+
+    private record SchemaDefinition(JsonNode jsonSchema, Schema avroSchema, Integer schemaId) {
+        private MessageGenerator newGenerator() {
+            MessageGenerator generator = avroSchema == null
+                ? new JsonMessageGenerator(jsonSchema)
+                : new AvroSchemaGenerator(avroSchema);
+            return schemaId == null ? generator : new ConfluentWireFormatGenerator(generator, schemaId);
+        }
+    }
 
     /**
      * Load a JSON Schema from the filesystem, falling back to the classpath.
@@ -238,8 +284,14 @@ public class TestRunner {
             System.out.printf("  Messages per role  : %,d%n", config.numMessages);
         System.out.printf("  Report interval    : %ds%n", config.reportIntervalSeconds);
         if (config.mode.equals("producer") || config.mode.equals("both")) {
-            System.out.printf("  Schema type        : %s%n", config.schemaType.toUpperCase());
-            System.out.printf("  Schema file        : %s%n", config.schemaFile);
+            if (useSchemaRegistry()) {
+                System.out.printf("  Schema registry    : %s%n", config.schemaRegistryUrl);
+                System.out.printf("  Key subject        : %s-key%n", config.topic);
+                System.out.printf("  Value subject      : %s-value%n", config.topic);
+            } else {
+                System.out.printf("  Schema type        : %s%n", config.schemaType.toUpperCase());
+                System.out.printf("  Schema file        : %s%n", config.schemaFile);
+            }
         }
         System.out.println();
     }

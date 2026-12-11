@@ -3,6 +3,7 @@ package io.arenadata.kafka.perf.config;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -27,6 +28,8 @@ public class AppConfig {
     public String schemaFile       = "schema.json";
     /** json | avro */
     public String schemaType       = "json";
+    /** Fetch latest {topic}-key and {topic}-value schemas instead of using schemaFile. */
+    public String schemaRegistryUrl;
 
     /** Extra Kafka producer properties (override defaults). */
     public Map<String, String> producerConfig = new HashMap<>();
@@ -64,5 +67,18 @@ public class AppConfig {
         if (consumerPauseMs < 0)       throw new IllegalArgumentException("consumerPauseMs must be >= 0");
         if (!schemaType.equals("json") && !schemaType.equals("avro"))
             throw new IllegalArgumentException("schemaType must be 'json' or 'avro'; got: " + schemaType);
+        if (schemaRegistryUrl != null) {
+            if (schemaRegistryUrl.isBlank())
+                throw new IllegalArgumentException("schemaRegistryUrl must not be blank");
+            URI uri;
+            try {
+                uri = URI.create(schemaRegistryUrl);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("schemaRegistryUrl must be a valid HTTP(S) URL", e);
+            }
+            if (uri.getScheme() == null
+                || !(uri.getScheme().equalsIgnoreCase("http") || uri.getScheme().equalsIgnoreCase("https")))
+                throw new IllegalArgumentException("schemaRegistryUrl must be an HTTP(S) URL");
+        }
     }
 }

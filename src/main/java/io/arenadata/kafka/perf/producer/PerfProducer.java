@@ -3,32 +3,34 @@ package io.arenadata.kafka.perf.producer;
 import io.arenadata.kafka.perf.generator.MessageGenerator;
 import io.arenadata.kafka.perf.metrics.MetricsCollector;
 
-import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * A single producer worker. Each instance owns its own {@link KafkaProducer}
- * and {@link MessageGenerator}; workers share an atomic counter to enforce the
- * total message limit. The {@link KafkaProducer} is closed cleanly (with a
+ * A single producer worker. Each instance owns its own {@link Producer}
+ * and key/value {@link MessageGenerator}s; workers share an atomic counter to enforce the
+ * total message limit. The producer is closed cleanly (with a
  * final flush) when the run loop exits.
  */
 public class PerfProducer implements Runnable {
 
-    private final int                           id;
-    private final String                        topic;
-    private final KafkaProducer<String, byte[]> producer;
-    private final MessageGenerator              generator;
-    private final MetricsCollector              metrics;
-    private final AtomicBoolean                 running;
-    private final long                          numMessages;
-    private final AtomicLong                    messagesClaimed;
+    private final int                      id;
+    private final String                   topic;
+    private final Producer<byte[], byte[]> producer;
+    private final MessageGenerator         keyGenerator;
+    private final MessageGenerator         valueGenerator;
+    private final MetricsCollector         metrics;
+    private final AtomicBoolean            running;
+    private final long                     numMessages;
+    private final AtomicLong               messagesClaimed;
 
     public PerfProducer(int id, String topic,
-                        KafkaProducer<String, byte[]> producer,
-                        MessageGenerator generator,
+                        Producer<byte[], byte[]> producer,
+                        MessageGenerator keyGenerator,
+                        MessageGenerator valueGenerator,
                         MetricsCollector metrics,
                         AtomicBoolean running,
                         long numMessages,
@@ -36,7 +38,8 @@ public class PerfProducer implements Runnable {
         this.id              = id;
         this.topic           = topic;
         this.producer        = producer;
-        this.generator       = generator;
+        this.keyGenerator    = keyGenerator;
+        this.valueGenerator  = valueGenerator;
         this.metrics         = metrics;
         this.running         = running;
         this.numMessages     = numMessages;
@@ -47,11 +50,12 @@ public class PerfProducer implements Runnable {
     public void run() {
         try {
             while (running.get() && claimMessage()) {
-                byte[] value = generator.generate();
-                int    size  = value.length;
+                byte[] key   = keyGenerator == null ? null : keyGenerator.generate();
+                byte[] value = valueGenerator == null ? null : valueGenerator.generate();
+                int    size  = (key == null ? 0 : key.length) + (value == null ? 0 : value.length);
 
                 producer.send(
-                    new ProducerRecord<>(topic, value),
+                    new ProducerRecord<>(topic, key, value),
                     (metadata, ex) -> {
                         if (ex == null) {
                             metrics.record(size);
