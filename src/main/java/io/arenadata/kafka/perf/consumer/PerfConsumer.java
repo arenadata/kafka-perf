@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * A single consumer worker.  Each instance owns its own {@link KafkaConsumer}.
@@ -44,20 +45,26 @@ public class PerfConsumer implements Runnable {
     private final AtomicBoolean                running;
     private final boolean                      autoStop;
     private final long                         pauseMs;
+    private final long                         numMessages;
+    private final AtomicLong                   messagesConsumed;
 
     public PerfConsumer(int id, String topic,
                         KafkaConsumer<String, String> consumer,
                         MetricsCollector metrics,
                         AtomicBoolean running,
                         boolean autoStop,
-                        long pauseMs) {
-        this.id       = id;
-        this.topic    = topic;
-        this.consumer = consumer;
-        this.metrics  = metrics;
-        this.running  = running;
-        this.autoStop = autoStop;
-        this.pauseMs  = pauseMs;
+                        long pauseMs,
+                        long numMessages,
+                        AtomicLong messagesConsumed) {
+        this.id              = id;
+        this.topic           = topic;
+        this.consumer        = consumer;
+        this.metrics         = metrics;
+        this.running         = running;
+        this.autoStop        = autoStop;
+        this.pauseMs         = pauseMs;
+        this.numMessages      = numMessages;
+        this.messagesConsumed = messagesConsumed;
     }
 
     @Override
@@ -81,6 +88,10 @@ public class PerfConsumer implements Runnable {
                         if (!running.get()) {
                             break;
                         }
+                        if (!claimMessage()) {
+                            running.set(false);
+                            break;
+                        }
                         int size = Math.max(0, r.serializedValueSize());
                         metrics.record(size);
                         pause();
@@ -95,6 +106,24 @@ public class PerfConsumer implements Runnable {
             }
         } finally {
             consumer.close();
+        }
+    }
+
+    private boolean claimMessage() {
+        if (numMessages < 0) {
+            return true;
+        }
+        while (true) {
+            long consumed = messagesConsumed.get();
+            if (consumed >= numMessages) {
+                return false;
+            }
+            if (messagesConsumed.compareAndSet(consumed, consumed + 1)) {
+                if (consumed + 1 == numMessages) {
+                    running.set(false);
+                }
+                return true;
+            }
         }
     }
 

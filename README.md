@@ -37,6 +37,7 @@ All settings live in a JSON file (default: `config.json` in the working director
   "numProducers":     2,
   "numConsumers":     2,
   "durationSeconds":  60,
+  "numMessages":      -1,
   "reportIntervalSeconds": 5,
   "consumerPauseMs":  0,
   "schemaType":       "json",
@@ -61,7 +62,8 @@ All settings live in a JSON file (default: `config.json` in the working director
 | `mode` | string | `both` | `producer`, `consumer`, or `both` |
 | `numProducers` | int | `1` | Number of parallel producer threads |
 | `numConsumers` | int | `1` | Number of parallel consumer threads |
-| `durationSeconds` | int | `60` | How long to run the test |
+| `durationSeconds` | int | `60` | Maximum time to run the test |
+| `numMessages` | long | `-1` | Total messages to produce and/or consume per active role, shared across that role's threads; `-1` means unlimited |
 | `reportIntervalSeconds` | int | `5` | How often to print interval metrics |
 | `consumerPauseMs` | long | `0` | Synthetic processing time (ms) each consumer sleeps after every message; used to emulate consumer lag |
 | `schemaType` | string | `json` | Message format: `json` or `avro` |
@@ -70,6 +72,8 @@ All settings live in a JSON file (default: `config.json` in the working director
 | `consumerConfig` | map | — | Any extra [Kafka consumer properties](https://kafka.apache.org/documentation/#consumerconfigs) |
 
 **Parallelism:** each producer and each consumer runs in its own dedicated thread. Set `numProducers` / `numConsumers` to the desired thread count for each role.
+
+**Message limit:** set `numMessages` to a positive value to stop after exactly that many messages per active role. The limit is shared across all producers or all consumers, rather than applied to each thread. In `both` mode, each role has its own limit, so the run can produce and consume up to `numMessages` messages. `durationSeconds` still acts as the maximum run time when fewer messages are available; use `-1` for the original duration-only behavior.
 
 **Consumer group:** all consumer instances share the same `group.id`, so Kafka distributes partitions among them. For full parallelism ensure the topic has at least as many partitions as `numConsumers`.
 

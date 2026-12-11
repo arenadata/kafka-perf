@@ -19,6 +19,8 @@ public class AppConfig {
     public int    numProducers     = 1;
     public int    numConsumers     = 1;
     public int    durationSeconds  = 60;
+    /** Total messages per active role across all its workers; -1 = unlimited. */
+    public long   numMessages      = -1;
     public int    reportIntervalSeconds = 5;
     /** Synthetic per-message processing time (ms) each consumer sleeps after every record; 0 = no pause. */
     public long   consumerPauseMs  = 0;
@@ -56,6 +58,8 @@ public class AppConfig {
         if (numProducers < 1)          throw new IllegalArgumentException("numProducers must be >= 1");
         if (numConsumers < 1)          throw new IllegalArgumentException("numConsumers must be >= 1");
         if (durationSeconds < 1)       throw new IllegalArgumentException("durationSeconds must be >= 1");
+        if (numMessages == 0 || numMessages < -1)
+            throw new IllegalArgumentException("numMessages must be >= 1 or -1 for unlimited");
         if (reportIntervalSeconds < 1) throw new IllegalArgumentException("reportIntervalSeconds must be >= 1");
         if (consumerPauseMs < 0)       throw new IllegalArgumentException("consumerPauseMs must be >= 0");
         if (!schemaType.equals("json") && !schemaType.equals("avro"))

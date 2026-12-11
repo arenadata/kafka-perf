@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class TestRunner {
 
@@ -57,6 +58,9 @@ public class TestRunner {
         MetricsCollector      producerMetrics = new MetricsCollector("PRODUCER");
         MetricsCollector      consumerMetrics = new MetricsCollector("CONSUMER");
         List<PerfConsumer>    consumers       = new ArrayList<>();
+        List<Future<?>>       producerTasks   = new ArrayList<>();
+        AtomicLong            messagesClaimed  = new AtomicLong();
+        AtomicLong            messagesConsumed = new AtomicLong();
 
         int totalThreads = (runProducers ? config.numProducers : 0)
                          + (runConsumers ? config.numConsumers : 0);
@@ -73,8 +77,9 @@ public class TestRunner {
                 MessageGenerator gen = "avro".equals(config.schemaType)
                     ? new AvroSchemaGenerator(finalAvroSchema)
                     : new JsonMessageGenerator(finalJsonSchema);
-                executor.submit(new PerfProducer(
-                    i, config.topic, createKafkaProducer(), gen, producerMetrics, running));
+                producerTasks.add(executor.submit(new PerfProducer(
+                    i, config.topic, createKafkaProducer(), gen, producerMetrics, running,
+                    config.numMessages, messagesClaimed)));
             }
         }
 
@@ -86,14 +91,15 @@ public class TestRunner {
             for (int i = 0; i < config.numConsumers; i++) {
                 PerfConsumer pc = new PerfConsumer(
                     i, config.topic, createKafkaConsumer(i), consumerMetrics, running, autoStop,
-                    config.consumerPauseMs);
+                    config.consumerPauseMs, config.numMessages, messagesConsumed);
                 consumers.add(pc);
                 executor.submit(pc);
             }
         }
 
-        log("Running for " + config.durationSeconds + "s, reporting every "
-            + config.reportIntervalSeconds + "s\n");
+        log("Running for up to " + config.durationSeconds + "s"
+            + (config.numMessages > 0 ? " or until " + config.numMessages + " messages per active role" : "")
+            + ", reporting every " + config.reportIntervalSeconds + "s\n");
 
         // Periodic metrics reporting
         scheduler.scheduleAtFixedRate(() -> {
@@ -102,9 +108,12 @@ public class TestRunner {
             if (runConsumers) consumerMetrics.printWindowStats();
         }, config.reportIntervalSeconds, config.reportIntervalSeconds, TimeUnit.SECONDS);
 
-        // Wait for configured test duration, or until consumers signal early exit
+        // Wait for the duration, a consumer signal, or producer-only completion
         long deadline = System.currentTimeMillis() + config.durationSeconds * 1_000L;
         while (running.get() && System.currentTimeMillis() < deadline) {
+            if (!runConsumers && allDone(producerTasks)) {
+                break;
+            }
             Thread.sleep(250);
         }
 
@@ -127,6 +136,15 @@ public class TestRunner {
         if (runProducers) producerMetrics.printTotalStats();
         if (runConsumers) consumerMetrics.printTotalStats();
         System.out.println();
+    }
+
+    private boolean allDone(List<Future<?>> tasks) {
+        for (Future<?> task : tasks) {
+            if (!task.isDone()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // -------------------------------------------------------------------------
@@ -216,6 +234,8 @@ public class TestRunner {
                 System.out.printf("  Consumer pause     : %dms%n", config.consumerPauseMs);
         }
         System.out.printf("  Duration           : %ds%n", config.durationSeconds);
+        if (config.numMessages > 0)
+            System.out.printf("  Messages per role  : %,d%n", config.numMessages);
         System.out.printf("  Report interval    : %ds%n", config.reportIntervalSeconds);
         if (config.mode.equals("producer") || config.mode.equals("both")) {
             System.out.printf("  Schema type        : %s%n", config.schemaType.toUpperCase());

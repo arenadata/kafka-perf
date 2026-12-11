@@ -5,6 +5,7 @@
   "numProducers": 5,
   "numConsumers": 5,
   "durationSeconds": 60,
+  "numMessages": -1,
   "reportIntervalSeconds": 5,
   "schemaType": "json",
   "schemaFile": "schema.json",
